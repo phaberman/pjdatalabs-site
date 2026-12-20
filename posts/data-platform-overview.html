@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Building a Nightly Data Pipeline with dlt, dbt, Dagster and Metabase That Runs on My VPS| PJ Data Labs</title>
+  <meta name="description" content="A nightly weather pipeline built with dlt, Dagster, dbt, Postgres and Metabase on a single VPS, with alerts, an outside monitor and a backup whose restore has been tested.">
+  <link rel="icon" href="../img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="../css/style.css">
+  <script src="../js/theme.js"></script>
+  <style>
+    /* Styles for this article only: figures, table, problem boxes and diagram colors. Uses the site's variables. */
+    /* Article extras: figures, table, problem boxes, lists */
+    .post figure { margin: 28px 0; padding: 0; }
+    .post figure svg { width: 100%; height: auto; display: block; }
+    .post figcaption { font-size: 14px; color: var(--muted, #5B6472); margin-top: 10px; line-height: 1.5; }
+    .table-wrap { overflow-x: auto; margin: 24px 0; }
+    .post table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 16px; line-height: 1.5; }
+    .post th, .post td { text-align: left; vertical-align: top; padding: 12px 14px 12px 0; border-bottom: 1px solid var(--rule, #D7DCE3); color: var(--text, #3A4250); }
+    .post th { font-family: var(--font-mono, "IBM Plex Mono", monospace); font-size: 13px; font-weight: 400; color: var(--muted, #5B6472); border-bottom: 2px solid var(--navy, #14213D); }
+    .post td:first-child { font-weight: 600; color: var(--navy, #14213D); width: 24%; }
+    .callout { border-left: 4px solid var(--amber, #F59E0B); background: var(--placeholder, #E3E6EB); padding: 14px 18px; margin: 20px 0; }
+    .callout h3 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+    .callout p { margin: 0; font-size: 16px; }
+    .shot { background: var(--placeholder, #E3E6EB); min-height: 280px; display: flex; align-items: center; justify-content: center; text-align: center; font-family: var(--font-mono, "IBM Plex Mono", monospace); font-size: 14px; color: var(--muted, #5B6472); padding: 20px; }
+    .shot img { width: 100%; height: auto; border: 1px solid var(--rule, #D7DCE3); }
+    .series li span { color: var(--muted, #5B6472); font-family: var(--font-mono, "IBM Plex Mono", monospace); font-size: 14px; }
+
+    /* Diagram colors */
+    svg text { fill: var(--navy, #14213D); font-family: var(--font-sans, "IBM Plex Sans", sans-serif); }
+    svg .sub { fill: var(--muted, #5B6472); font-size: 14px; }
+    svg .lbl { font-size: 16px; font-weight: 600; }
+    svg .mono { font-family: var(--font-mono, "IBM Plex Mono", monospace); fill: var(--muted, #5B6472); font-size: 12px; letter-spacing: 0.04em; }
+    svg .time { font-family: var(--font-mono, "IBM Plex Mono", monospace); font-size: 15px; font-weight: 500; }
+    svg .box { fill: var(--bg, #F4F5F7); stroke: var(--muted, #5B6472); stroke-width: 1.2; }
+    svg .store { fill: var(--placeholder, #E3E6EB); stroke: var(--navy, #14213D); stroke-width: 1.5; }
+    svg .band { fill: none; stroke: var(--navy, #14213D); stroke-width: 1.5; stroke-dasharray: 5 4; }
+    svg .watch { fill: var(--placeholder, #E3E6EB); stroke: var(--amber, #F59E0B); stroke-width: 1.5; }
+    svg .line { stroke: var(--muted, #5B6472); stroke-width: 1.5; fill: none; }
+    svg .dash { stroke: var(--amber, #F59E0B); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+    svg .axis { stroke: var(--navy, #14213D); stroke-width: 2; }
+    svg .tick { stroke: var(--muted, #5B6472); stroke-width: 1; }
+    svg .dot { fill: var(--muted, #5B6472); }
+    svg .dot-main { fill: var(--amber, #F59E0B); }
+    svg .arrowhead { fill: var(--muted, #5B6472); }
+
+    @media print {
+      figure, .callout, .table-wrap { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="../index.html">
+        <img src="../img/logo.svg" alt="" width="36" height="36">
+        PJ Data Labs
+      </a>
+      <div class="header-tools">
+      <nav class="nav" aria-label="Main">
+        <a href="../index.html">Home</a>
+        <a href="../projects.html">Projects</a>
+        <a href="../writing.html" aria-current="page">Writing</a>
+        <a href="../videos.html">Videos</a>
+        <a href="../about.html">About</a>
+      </nav>
+      <button class="theme-toggle" type="button" aria-label="Switch to dark mode">
+        <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <article class="page container">
+      <div class="post">
+        <h1>Building a Nightly Data Pipeline with dlt, dbt, Dagster and Metabase That Runs on My VPS</h1>
+        <p>How the pipeline works, how it runs each night, and how it handles failures.</p>
+        <p class="post-meta"><time datetime="2026-12-18">December 18, 2026</time> · 7 min read</p>
+
+        <h2>What I built</h2>
+
+        <p>Every night at 03:30 New York time, a job on my server pulls the daily weather for Shanghai and Atlanta, loads it into Postgres, rebuilds three dbt models, runs twelve tests and refreshes a Metabase dashboard. If a step fails, I get an email. If the job doesn't run at all, a separate service emails me. The databases are backed up to a second provider, and I restored one of those backups to confirm it works.</p>
+
+        <p>The data is simple: two cities and a few columns. I chose Open-Meteo because it is free and needs no API key. That let me focus on running a pipeline reliably without checking it by hand.</p>
+
+        <h2>Architecture</h2>
+
+        <figure>
+        <svg viewBox="0 0 680 462" role="img" aria-labelledby="t1 d1">
+<title id="t1">Architecture of the data platform</title>
+<desc id="d1">Open-Meteo to dlt, to the raw_weather schema, to dbt, to the analytics schema, to Metabase. Dagster runs the dlt and dbt steps.</desc>
+<defs><marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="arrowhead"/></marker></defs>
+<rect class="box" x="20" y="6" width="360" height="56" rx="2"/>
+<text class="lbl" x="38" y="31">Open-Meteo</text>
+<text class="sub" x="38" y="51">weather API, free, no key</text>
+<line class="line" x1="200" y1="62" x2="200" y2="80" marker-end="url(#ah1)"/>
+<rect class="box" x="20" y="82" width="360" height="56" rx="2"/>
+<text class="lbl" x="38" y="107">dlt</text>
+<text class="sub" x="38" y="127">extracts and loads the data</text>
+<line class="line" x1="200" y1="138" x2="200" y2="156" marker-end="url(#ah1)"/>
+<rect class="store" x="20" y="158" width="360" height="56" rx="2"/>
+<text class="lbl" x="38" y="183">raw_weather</text>
+<text class="sub" x="38" y="203">Postgres schema</text>
+<line class="line" x1="200" y1="214" x2="200" y2="232" marker-end="url(#ah1)"/>
+<rect class="box" x="20" y="234" width="360" height="56" rx="2"/>
+<text class="lbl" x="38" y="259">dbt</text>
+<text class="sub" x="38" y="279">builds 3 models, runs 12 tests</text>
+<line class="line" x1="200" y1="290" x2="200" y2="308" marker-end="url(#ah1)"/>
+<rect class="store" x="20" y="310" width="360" height="56" rx="2"/>
+<text class="lbl" x="38" y="335">analytics</text>
+<text class="sub" x="38" y="355">Postgres schema</text>
+<line class="line" x1="200" y1="366" x2="200" y2="384" marker-end="url(#ah1)"/>
+<rect class="box" x="20" y="386" width="360" height="56" rx="2"/>
+<text class="lbl" x="38" y="411">Metabase</text>
+<text class="sub" x="38" y="431">dashboard, read-only access</text>
+<rect class="band" x="440" y="82" width="230" height="208" rx="2"/>
+<text class="lbl" x="458" y="156">Dagster</text>
+<text class="sub" x="458" y="182">runs dlt, then dbt</text>
+<text class="sub" x="458" y="204">nightly, 03:30 New York</text>
+<text class="sub" x="458" y="226">emails me on failure</text>
+<line class="dash" x1="380" y1="110" x2="440" y2="110"/>
+<line class="dash" x1="380" y1="262" x2="440" y2="262"/>
+</svg>
+        <figcaption>Figure 1. Both schemas are in one Postgres database. Dagster runs the dlt load and the dbt build as one job.</figcaption>
+        </figure>
+
+        <p>The versions, since they matter: dlt 1.32 for extraction and loading, Dagster 1.13 for scheduling, dbt-core 1.12 with dbt-postgres 1.11 for transformation, Postgres 17 as the warehouse and Metabase 0.65 for the dashboard. All of it runs in Docker Compose on a VPS with two cores and 8 GB of RAM. Caddy serves this site from the same machine.</p>
+
+        <p>The code sits in two public repos. <a href="https://github.com/phaberman/data-platform" target="_blank" rel="noopener noreferrer">data-platform</a> holds Dagster, the ingestion code and the Docker setup. <a href="https://github.com/phaberman/dbt-platform" target="_blank" rel="noopener noreferrer">dbt-platform</a> holds the models and tests. I split them so the dbt project can be read, tested in CI and published separately from the server configuration.</p>
+
+        <h2>The nightly run</h2>
+
+        <figure>
+        <svg viewBox="0 0 680 330" role="img" aria-labelledby="t2 d2">
+<title id="t2">Nightly schedule in UTC</title>
+<desc id="d2">08:30 weather job, 09:30 monitor deadline, 10:00 backup, 11:00 backup deadline.</desc>
+<line class="axis" x1="160" y1="20" x2="160" y2="310"/>
+<text class="time" x="136" y="48" text-anchor="end">08:30 UTC</text>
+<text class="sub" x="136" y="68" text-anchor="end">16:30 Shanghai</text>
+<circle class="dot-main" cx="160" cy="44" r="9"/>
+<text class="lbl" x="188" y="48">Weather job</text>
+<text class="sub" x="188" y="68">dlt load, dbt build and tests, about 30 s</text>
+<text class="time" x="136" y="126" text-anchor="end">09:30 UTC</text>
+<text class="sub" x="136" y="146" text-anchor="end">17:30 Shanghai</text>
+<circle class="dot" cx="160" cy="122" r="6"/>
+<text class="lbl" x="188" y="126">Monitor deadline</text>
+<text class="sub" x="188" y="146">email if Dagster has not pinged</text>
+<text class="time" x="136" y="204" text-anchor="end">10:00 UTC</text>
+<text class="sub" x="136" y="224" text-anchor="end">18:00 Shanghai</text>
+<circle class="dot-main" cx="160" cy="200" r="9"/>
+<text class="lbl" x="188" y="204">Backup</text>
+<text class="sub" x="188" y="224">both databases dumped and copied to R2</text>
+<text class="time" x="136" y="282" text-anchor="end">11:00 UTC</text>
+<text class="sub" x="136" y="302" text-anchor="end">19:00 Shanghai</text>
+<circle class="dot" cx="160" cy="278" r="6"/>
+<text class="lbl" x="188" y="282">Backup deadline</text>
+<text class="sub" x="188" y="302">email if the backup has not pinged</text>
+</svg>
+        <figcaption>Figure 2. Winter times. In US summer time the weather job moves to 07:30 UTC because the schedule follows New York.</figcaption>
+        </figure>
+
+        <p>The schedule is set in New York time, 3.5 hours after Atlanta's day ends, so both cities' previous day is complete. Dagster handles the daylight saving shift. In winter that is 16:30 in Shanghai, so failure emails reach me while I'm awake.</p>
+
+        <p>The run takes about 30 seconds. dlt loads the data, then <code>dbt build</code> runs the models and tests in dependency order. A failed test fails the run, so bad data is reported instead of published.</p>
+
+        <p>Two things happen without me. Ubuntu installs security updates on its own, and when one needs a reboot the server restarts itself at 02:00 UTC, which is 10:00 in Shanghai. The first real reboot came on December 10. The containers restarted on their own, and that day's run and backup both succeeded.</p>
+
+        <h2>What the dashboard shows</h2>
+
+        <figure>
+          <img src="../img/data-platform-overview-dashboard-top.png" style="width: 100%" alt="Daily Weather dashboard in Metabase, top half: today's highs, temperature history and forecast for Shanghai and Atlanta">
+          <img src="../img/data-platform-overview-dashboard-bottom.png" style="width: 100%" alt="Daily Weather dashboard in Metabase, bottom half: rain, humidity and the per-city scorecard">
+        <figcaption>Figure 3. Both cities appear on every card, one color per city, with the daily gap between them drawn as its own chart.</figcaption>
+        </figure>
+
+        <p>Every card reads from one SQL model that joins the fact table to the location dimension, so names, units and formats are set once. The dashboard is built for comparison: a high-temperature tile per city, a difference tile, history and forecast side by side, daily rain, humidity and a per-city scorecard. Metabase connects through a read-only database role.</p>
+
+        <h2>Five decisions</h2>
+
+        <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Decision</th><th>Reason</th><th>Trade-off</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Postgres, not MotherDuck</td>
+              <td>Dagster and Metabase already need Postgres, so there is nothing extra to run.</td>
+              <td>My resume mentions DuckDB. The dbt SQL stays portable.</td>
+            </tr>
+            <tr>
+              <td>One lineage graph</td>
+              <td>A metadata tag links the dbt source to the dlt asset, so Dagster shows the full path from load to models.</td>
+              <td>The graph depends on a dbt manifest that can go stale.</td>
+            </tr>
+            <tr>
+              <td>Exact version pins</td>
+              <td>A rebuild installs the same software every time.</td>
+              <td>Indirect packages are not pinned.</td>
+            </tr>
+            <tr>
+              <td>Read-only role for Metabase</td>
+              <td>It can read only the analytics schema. It cannot write or see raw data.</td>
+              <td>Set up with one-time commands, not a script.</td>
+            </tr>
+            <tr>
+              <td>Metabase, not Superset</td>
+              <td>One container, and it is the tool I know best.</td>
+              <td>Fewer features. Superset needs more memory than this server can spare.</td>
+            </tr>
+          </tbody>
+        </table>
+        </div>
+
+        <h2>How it fails safely</h2>
+
+        <figure>
+        <svg viewBox="0 0 680 290" role="img" aria-labelledby="t3 d3">
+<title id="t3">What catches each failure</title>
+<desc id="d3">A failed run is caught by the Dagster failure sensor. A run that never starts is caught by the outside monitor. Lost data is covered by the nightly backup with a tested restore.</desc>
+<defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="arrowhead"/></marker></defs>
+<text class="mono" x="0" y="14">WHAT GOES WRONG</text>
+<text class="mono" x="350" y="14">WHAT CATCHES IT</text>
+<rect class="box" x="1" y="28" width="300" height="70" rx="2"/>
+<text class="lbl" x="18" y="58">A run or a test fails</text>
+<text class="sub" x="18" y="80">API error, bad data, failed test</text>
+<line class="line" x1="301" y1="63" x2="346" y2="63" marker-end="url(#ah3)"/>
+<rect class="box" x="350" y="28" width="328" height="70" rx="2"/>
+<text class="lbl" x="368" y="58">Dagster failure sensor</text>
+<text class="sub" x="368" y="80">emails me right away</text>
+<rect class="box" x="1" y="116" width="300" height="70" rx="2"/>
+<text class="lbl" x="18" y="146">The job never starts</text>
+<text class="sub" x="18" y="168">server off or scheduler down</text>
+<line class="line" x1="301" y1="151" x2="346" y2="151" marker-end="url(#ah3)"/>
+<rect class="watch" x="350" y="116" width="328" height="70" rx="2"/>
+<text class="lbl" x="368" y="146">Outside monitor</text>
+<text class="sub" x="368" y="168">emails me if the nightly ping is late</text>
+<rect class="box" x="1" y="204" width="300" height="70" rx="2"/>
+<text class="lbl" x="18" y="234">Data is lost or damaged</text>
+<text class="sub" x="18" y="256">disk failure, bad deploy, mistake</text>
+<line class="line" x1="301" y1="239" x2="346" y2="239" marker-end="url(#ah3)"/>
+<rect class="store" x="350" y="204" width="328" height="70" rx="2"/>
+<text class="lbl" x="368" y="234">Nightly backup</text>
+<text class="sub" x="368" y="256">off-site copy, restore tested</text>
+</svg>
+        <figcaption>Figure 4. Each layer catches a failure the previous one cannot detect.</figcaption>
+        </figure>
+
+        <p>The failure email only works if the job starts. A job that never starts can't report its own failure. So Dagster pings an outside service after each successful run, and that service emails me if the ping is late. It runs on separate infrastructure, so it still works when my server is down.</p>
+
+        <p>A backup is only useful if it restores. The nightly dump is copied to Cloudflare R2. I downloaded that copy, restored it into a temporary database and compared every table and row count against the live warehouse. All of them were identical. The backup script also reports to its own outside check, so a missed backup sends an email.</p>
+
+        <h2>Problems I hit</h2>
+
+        <div class="callout">
+          <h3>pip installed a beta version of dbt-core</h3>
+          <p>A dependency's version range named a pre-release, so pip allowed pre-releases and chose dbt-core 1.13.0b1. It also installed a caching plugin I did not request. I found this while hardening the server, pinned the stable release (1.12.8) and tested a clean install in a temporary container before rebuilding.</p>
+        </div>
+        <div class="callout">
+          <h3>rclone reported a failed upload that had succeeded</h3>
+          <p>rclone 1.60 reads each file back after uploading it. Cloudflare R2 returns a 501 error for that request, so rclone reported a failure even though the file was uploaded. I turned off the read-back. The restore test now checks that the backup is intact.</p>
+        </div>
+        <div class="callout">
+          <h3>Storage keys written to a temp file</h3>
+          <p>While debugging that upload, a debug log in a temporary folder recorded the storage keys. I never displayed or pasted the log, and I deleted it. I rotated the access token the next day, confirmed the old keys were rejected and added the incident to the public log.</p>
+        </div>
+
+        <p>Each of these gets its own article in this series.</p>
+
+        <h2>What's next</h2>
+
+        <p>Four items are planned, in this order.</p>
+
+        <ol class="series">
+          <li>CI for dbt-platform. GitHub Actions builds the models and runs the tests on every pull request, using a temporary Postgres database with sample data. A SQL lint job comes next, then a branch rule that blocks merging when a check fails.</li>
+          <li>A sports pipeline with the same structure: dlt for loading, dbt models, a Dagster job and schedule, and its own outside monitor. The sources are ESPN's public scoreboard API and Jolpica for Formula 1.</li>
+          <li>Readable weather labels. A dbt seed will map weather codes to descriptions, with a test.</li>
+          <li>A public view of the dashboard.</li>
+        </ol>
+
+        <h2>Code and series</h2>
+
+        <p>Both repos are public: <a href="https://github.com/phaberman/data-platform" target="_blank" rel="noopener noreferrer">data-platform</a> and <a href="https://github.com/phaberman/dbt-platform" target="_blank" rel="noopener noreferrer">dbt-platform</a>. The incident log in the first one lists every production problem so far. The deep dives, in the order I plan to publish them:</p>
+
+        <ol class="series">
+          <li>Pinning package versions after pip installed a dbt beta <span>(coming soon)</span></li>
+          <li>Testing a database backup restore <span>(coming soon)</span></li>
+          <li>Monitoring a job that never runs <span>(coming soon)</span></li>
+          <li>Read-only Postgres access for Metabase that survives dbt rebuilds <span>(coming soon)</span></li>
+          <li>Linking dlt, dbt and Dagster in one lineage graph <span>(coming soon)</span></li>
+          <li>Running dbt CI on a temporary Postgres database <span>(coming soon)</span></li>
+        </ol>
+      </div>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <span>Phillip Haberman · pjdatalabs.dev</span>
+      <ul>
+        <li><a href="https://github.com/phaberman" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+        <li><a href="https://www.linkedin.com/in/phillip-haberman/" target="_blank" rel="noopener noreferrer">LinkedIn</a></li>
+        <li><a href="https://www.youtube.com/@pj_data_labs" target="_blank" rel="noopener noreferrer">YouTube</a></li>
+      </ul>
+    </div>
+  </footer>
+
+</body>
+</html>
